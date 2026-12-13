@@ -1,0 +1,58 @@
+name: Build Remote iOS Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "remote-ios-client/**"
+      - ".github/workflows/remote-ios-client-build.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Generate React Native Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --yes @react-native-community/cli@15.1.3 init RemoteIOS --version 0.76.9 --directory "$RUNNER_TEMP/RemoteIOS" --skip-install
+          cp remote-ios-client/App.tsx "$RUNNER_TEMP/RemoteIOS/App.tsx"
+          cp remote-ios-client/index.js "$RUNNER_TEMP/RemoteIOS/index.js"
+          cp remote-ios-client/app.json "$RUNNER_TEMP/RemoteIOS/app.json"
+          cd "$RUNNER_TEMP/RemoteIOS"
+          npm install
+          npm install react-native-webrtc@124.0.7
+          npx react-native config
+
+      - name: Build debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/RemoteIOS/android"
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: remote-ios-android-debug
+          path: ${{ runner.temp }}/RemoteIOS/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
