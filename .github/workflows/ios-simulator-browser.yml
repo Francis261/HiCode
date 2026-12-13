@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           brew install x11vnc
-          x11vnc -display :0 -nopw -forever -shared -rfbport 5900 -noxdamage > /tmp/x11vnc.log 2>&1 &
+          x11vnc -macnoopengl -nopw -forever -shared -rfbport 5900 -noxdamage -o /tmp/x11vnc.log > /tmp/x11vnc.stdout.log 2>&1 &
           echo $! > /tmp/x11vnc.pid
           for i in $(seq 1 30); do
             if nc -z 127.0.0.1 5900; then
