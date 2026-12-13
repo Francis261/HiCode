@@ -72,7 +72,7 @@ jobs:
           system_profiler SPDisplaysDataType || true
           exit 1
 
-      - name: Start noVNC and Cloudflare Quick Tunnel
+      - name: Start noVNC and public tunnel
         shell: bash
         run: |
           set -euo pipefail
@@ -82,22 +82,78 @@ jobs:
           git clone --depth 1 https://github.com/novnc/noVNC.git /tmp/noVNC
           /tmp/novnc-venv/bin/websockify --web=/tmp/noVNC 6080 127.0.0.1:5900 > /tmp/websockify.log 2>&1 &
           echo $! > /tmp/websockify.pid
-          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 > /tmp/cloudflared.log 2>&1 &
-          echo $! > /tmp/cloudflared.pid
-          TUNNEL_URL=""
-          for i in $(seq 1 90); do
-            TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n1 || true)"
-            if [[ -n "$TUNNEL_URL" ]]; then
+
+          # Confirm the local noVNC HTTP endpoint is ready before exposing it.
+          for i in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:6080/vnc.html >/dev/null; then
               break
             fi
             sleep 2
           done
-          if [[ -z "$TUNNEL_URL" ]]; then
-            echo "Cloudflare Quick Tunnel did not provide a URL."
-            cat /tmp/cloudflared.log
-            cat /tmp/websockify.log
+          if ! curl --silent --fail http://127.0.0.1:6080/vnc.html >/dev/null; then
+            echo "noVNC did not become ready on port 6080."
+            cat /tmp/websockify.log || true
             exit 1
           fi
+
+          TUNNEL_URL=""
+          # Quick Tunnels can temporarily return HTTP 429. Retry with backoff.
+          for attempt in 1 2 3; do
+            echo "Starting Cloudflare Quick Tunnel (attempt $attempt/3)..."
+            : > /tmp/cloudflared.log
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 > /tmp/cloudflared.log 2>&1 &
+            CF_PID=$!
+            echo "$CF_PID" > /tmp/cloudflared.pid
+            for i in $(seq 1 45); do
+              TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n1 || true)"
+              if [[ -n "$TUNNEL_URL" ]]; then
+                break
+              fi
+              if ! kill -0 "$CF_PID" 2>/dev/null; then
+                break
+              fi
+              sleep 2
+            done
+            if [[ -n "$TUNNEL_URL" ]]; then
+              break
+            fi
+            kill "$CF_PID" 2>/dev/null || true
+            wait "$CF_PID" 2>/dev/null || true
+            echo "Cloudflare attempt $attempt failed:"
+            cat /tmp/cloudflared.log || true
+            if [[ "$attempt" -lt 3 ]]; then
+              sleep $((attempt * 30))
+            fi
+          done
+
+          # Fallback: LocalTunnel provides a public HTTPS URL without an account/token.
+          if [[ -z "$TUNNEL_URL" ]]; then
+            echo "Cloudflare Quick Tunnel unavailable; trying LocalTunnel fallback..."
+            npm exec --yes --package=localtunnel -- lt --port 6080 > /tmp/localtunnel.log 2>&1 &
+            echo $! > /tmp/localtunnel.pid
+            for i in $(seq 1 60); do
+              TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9.-]+\.loca\.lt' /tmp/localtunnel.log | head -n1 || true)"
+              if [[ -n "$TUNNEL_URL" ]]; then
+                break
+              fi
+              if ! kill -0 "$(cat /tmp/localtunnel.pid)" 2>/dev/null; then
+                break
+              fi
+              sleep 2
+            done
+          fi
+
+          if [[ -z "$TUNNEL_URL" ]]; then
+            echo "No public tunnel could be established."
+            echo "== Cloudflare log =="
+            cat /tmp/cloudflared.log || true
+            echo "== LocalTunnel log =="
+            cat /tmp/localtunnel.log || true
+            echo "== noVNC log =="
+            cat /tmp/websockify.log || true
+            exit 1
+          fi
+
           VIEW_URL="${TUNNEL_URL}/vnc.html?autoconnect=true&resize=scale"
           {
             echo "## Temporary iOS Simulator"
