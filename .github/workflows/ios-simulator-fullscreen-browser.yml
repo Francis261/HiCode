@@ -1,0 +1,189 @@
+name: Temporary iPhone Simulator Only (Browser)
+
+on:
+  push:
+    paths:
+      - ".github/workflows/ios-simulator-browser.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios-simulator:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - name: Select and boot an iPhone simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available
+          UDID="$(xcrun simctl list devices available | grep -m1 -E 'iPhone.*\([A-F0-9-]{36}\)' | sed -E 's/.*\(([A-F0-9-]{36})\).*/\1/')"
+          if [[ -z "$UDID" ]]; then
+            echo "No available iPhone simulator found."
+            exit 1
+          fi
+          echo "SIMULATOR_UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+          open -a Simulator --args -CurrentDeviceUDID "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+
+          # Make the Simulator app occupy the display and hide macOS chrome.
+          defaults write com.apple.dock autohide -bool true
+          defaults write com.apple.dock tilesize -int 1
+          killall Dock || true
+          defaults write NSGlobalDomain _HIHideMenuBar -bool true
+          osascript <<'APPLESCRIPT' || true
+          tell application "Simulator" to activate
+          delay 2
+          tell application "System Events"
+            tell process "Simulator"
+              set frontmost to true
+              keystroke "f" using {control down, command down}
+            end tell
+          end tell
+          APPLESCRIPT
+
+      - name: Build and start native macOS VNC server
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # x11vnc from Homebrew is raw-framebuffer-only on this runner.
+          # Build LibVNC's native macOS ScreenCaptureKit server instead.
+          brew install cmake libvncserver
+          git clone --depth 1 https://github.com/LibVNC/macVNC.git /tmp/macVNC
+          cmake -S /tmp/macVNC -B /tmp/macVNC/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/macVNC/build --config Release --parallel 2
+
+          APP="/tmp/macVNC/build/macVNC.app"
+          BIN="$APP/Contents/MacOS/macVNC"
+          if [[ ! -x "$BIN" ]]; then
+            echo "macVNC executable was not produced."
+            find /tmp/macVNC/build -maxdepth 5 -type f -name macVNC -print || true
+            exit 1
+          fi
+
+          # macVNC defaults to no VNC password unless -passwd is supplied.
+          "$BIN" -rfbport 5900 > /tmp/macvnc.log 2>&1 &
+          echo $! > /tmp/macvnc.pid
+
+          for i in $(seq 1 45); do
+            if nc -z 127.0.0.1 5900; then
+              echo "Native macOS VNC is listening on port 5900."
+              exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/macvnc.pid)" 2>/dev/null; then
+              echo "macVNC exited before opening port 5900."
+              cat /tmp/macvnc.log || true
+              exit 1
+            fi
+            sleep 2
+          done
+
+          echo "macVNC did not start on port 5900."
+          cat /tmp/macvnc.log || true
+          xcrun simctl list devices booted || true
+          system_profiler SPDisplaysDataType || true
+          exit 1
+
+      - name: Start noVNC and public tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install cloudflared
+          python3 -m venv /tmp/novnc-venv
+          /tmp/novnc-venv/bin/pip install --upgrade pip websockify
+          git clone --depth 1 https://github.com/novnc/noVNC.git /tmp/noVNC
+          /tmp/novnc-venv/bin/websockify --web=/tmp/noVNC 6080 127.0.0.1:5900 > /tmp/websockify.log 2>&1 &
+          echo $! > /tmp/websockify.pid
+
+          # Confirm the local noVNC HTTP endpoint is ready before exposing it.
+          for i in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:6080/vnc.html >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          if ! curl --silent --fail http://127.0.0.1:6080/vnc.html >/dev/null; then
+            echo "noVNC did not become ready on port 6080."
+            cat /tmp/websockify.log || true
+            exit 1
+          fi
+
+          TUNNEL_URL=""
+          # Quick Tunnels can temporarily return HTTP 429. Retry with backoff.
+          for attempt in 1 2 3; do
+            echo "Starting Cloudflare Quick Tunnel (attempt $attempt/3)..."
+            : > /tmp/cloudflared.log
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 > /tmp/cloudflared.log 2>&1 &
+            CF_PID=$!
+            echo "$CF_PID" > /tmp/cloudflared.pid
+            for i in $(seq 1 45); do
+              TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n1 || true)"
+              if [[ -n "$TUNNEL_URL" ]]; then
+                break
+              fi
+              if ! kill -0 "$CF_PID" 2>/dev/null; then
+                break
+              fi
+              sleep 2
+            done
+            if [[ -n "$TUNNEL_URL" ]]; then
+              break
+            fi
+            kill "$CF_PID" 2>/dev/null || true
+            wait "$CF_PID" 2>/dev/null || true
+            echo "Cloudflare attempt $attempt failed:"
+            cat /tmp/cloudflared.log || true
+            if [[ "$attempt" -lt 3 ]]; then
+              sleep $((attempt * 30))
+            fi
+          done
+
+          # Fallback: LocalTunnel provides a public HTTPS URL without an account/token.
+          if [[ -z "$TUNNEL_URL" ]]; then
+            echo "Cloudflare Quick Tunnel unavailable; trying LocalTunnel fallback..."
+            npm exec --yes --package=localtunnel -- lt --port 6080 > /tmp/localtunnel.log 2>&1 &
+            echo $! > /tmp/localtunnel.pid
+            for i in $(seq 1 60); do
+              TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9.-]+\.loca\.lt' /tmp/localtunnel.log | head -n1 || true)"
+              if [[ -n "$TUNNEL_URL" ]]; then
+                break
+              fi
+              if ! kill -0 "$(cat /tmp/localtunnel.pid)" 2>/dev/null; then
+                break
+              fi
+              sleep 2
+            done
+          fi
+
+          if [[ -z "$TUNNEL_URL" ]]; then
+            echo "No public tunnel could be established."
+            echo "== Cloudflare log =="
+            cat /tmp/cloudflared.log || true
+            echo "== LocalTunnel log =="
+            cat /tmp/localtunnel.log || true
+            echo "== noVNC log =="
+            cat /tmp/websockify.log || true
+            exit 1
+          fi
+
+          VIEW_URL="${TUNNEL_URL}/vnc.html?autoconnect=true&resize=scale"
+          {
+            echo "## iPhone Simulator Focused View (Fullscreen)"
+            echo ""
+            echo "**Open:** $VIEW_URL"
+            echo ""
+            echo "The session ends when this workflow job ends (maximum 35 minutes). WARNING: this URL provides unauthenticated public control of the temporary Mac session. Anyone with the URL can control it. Stop the workflow immediately after testing."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "SIMULATOR_VIEW_URL=$VIEW_URL" >> "$GITHUB_ENV"
+          echo "Simulator view URL: $VIEW_URL"
+          echo "No browser or VNC password is configured. Anyone with the URL can control the temporary Mac desktop."
+
+      - name: Keep simulator available
+        shell: bash
+        run: |
+          echo "The iPhone Simulator is presented fullscreen with the Dock and menu bar hidden while this job remains running."
+          sleep 1500
