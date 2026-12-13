@@ -29,54 +29,35 @@ jobs:
           open -a Simulator --args -CurrentDeviceUDID "$UDID"
           xcrun simctl bootstatus "$UDID" -b
 
-      - name: Enable temporary macOS VNC screen sharing
+      - name: Start unauthenticated macOS VNC server
         shell: bash
         run: |
           set -euo pipefail
-          VNC_PASSWORD="admin123"
-          echo "::add-mask::$VNC_PASSWORD"
-          echo "VNC_PASSWORD=$VNC_PASSWORD" >> "$GITHUB_ENV"
-          KICKSTART="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
-          sudo "$KICKSTART" -activate
-          RUNNER_USER="$(whoami)"
-          echo "Configuring VNC access for runner account: $RUNNER_USER"
-          sudo "$KICKSTART" -configure -allowAccessFor -specifiedUsers
-          sudo "$KICKSTART" -configure -access -on -users "$RUNNER_USER" -privs -all
-          sudo "$KICKSTART" -configure -clientopts -setvnclegacy -vnclegacy yes
-          sudo "$KICKSTART" -configure -clientopts -setvncpw -vncpw "$VNC_PASSWORD"
-          sudo "$KICKSTART" -restart -agent -console
+          brew install x11vnc
+          x11vnc -display :0 -nopw -forever -shared -rfbport 5900 -noxdamage > /tmp/x11vnc.log 2>&1 &
+          echo $! > /tmp/x11vnc.pid
           for i in $(seq 1 30); do
             if nc -z 127.0.0.1 5900; then
-              echo "VNC is listening."
+              echo "Unauthenticated VNC is listening on port 5900."
               exit 0
             fi
             sleep 2
           done
           echo "VNC did not start on port 5900."
+          cat /tmp/x11vnc.log
           exit 1
 
       - name: Start noVNC and Cloudflare Quick Tunnel
         shell: bash
         run: |
           set -euo pipefail
-          brew install cloudflared caddy
+          brew install cloudflared
           python3 -m venv /tmp/novnc-venv
           /tmp/novnc-venv/bin/pip install --upgrade pip websockify
           git clone --depth 1 https://github.com/novnc/noVNC.git /tmp/noVNC
           /tmp/novnc-venv/bin/websockify --web=/tmp/noVNC 6080 127.0.0.1:5900 > /tmp/websockify.log 2>&1 &
           echo $! > /tmp/websockify.pid
-          CADDY_HASH="$(caddy hash-password --plaintext 'admin123')"
-          cat > /tmp/Caddyfile <<EOF
-          :6081 {
-            basic_auth {
-              admin123 ${CADDY_HASH}
-            }
-            reverse_proxy 127.0.0.1:6080
-          }
-          EOF
-          caddy run --config /tmp/Caddyfile > /tmp/caddy.log 2>&1 &
-          echo $! > /tmp/caddy.pid
-          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6081 > /tmp/cloudflared.log 2>&1 &
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 > /tmp/cloudflared.log 2>&1 &
           echo $! > /tmp/cloudflared.pid
           TUNNEL_URL=""
           for i in $(seq 1 90); do
@@ -98,17 +79,11 @@ jobs:
             echo ""
             echo "**Open:** $VIEW_URL"
             echo ""
-            echo "**Browser username:** admin123"
-            echo ""
-            echo "**Browser password:** admin123"
-            echo ""
-            echo "**VNC password:** $VNC_PASSWORD"
-            echo ""
-            echo "The session ends when this workflow job ends (maximum 35 minutes). Do not share this URL or credentials."
+            echo "The session ends when this workflow job ends (maximum 35 minutes). WARNING: this URL provides unauthenticated public control of the temporary Mac desktop. Anyone with the URL can control it. Stop the workflow immediately after testing."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "SIMULATOR_VIEW_URL=$VIEW_URL" >> "$GITHUB_ENV"
           echo "Simulator view URL: $VIEW_URL"
-          echo "Browser and VNC credentials are available in the workflow summary."
+          echo "No browser or VNC password is configured. Anyone with the URL can control the temporary Mac desktop."
 
       - name: Keep simulator available
         shell: bash
