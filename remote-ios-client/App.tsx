@@ -33,6 +33,7 @@ export default function App() {
   const {width, height} = useWindowDimensions();
   const [serverUrl, setServerUrl] = useState('wss://YOUR-SIGNALING-HOST/ws');
   const [sessionCode, setSessionCode] = useState('');
+  const [viewerToken, setViewerToken] = useState('');
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [status, setStatus] = useState('Not connected');
   const [connecting, setConnecting] = useState(false);
@@ -130,7 +131,7 @@ export default function App() {
 
   const connect = useCallback(() => {
     Keyboard.dismiss();
-    if (!sessionCode.trim() || !serverUrl.trim()) {
+    if (!sessionCode.trim() || !serverUrl.trim() || !viewerToken.trim()) {
       setStatus('Enter the signaling URL and session code');
       return;
     }
@@ -141,6 +142,7 @@ export default function App() {
       const url = new URL(serverUrl.trim());
       url.searchParams.set('session', sessionCode.trim());
       url.searchParams.set('role', 'viewer');
+      url.searchParams.set('token', viewerToken.trim());
       const ws = new WebSocket(url.toString());
       socket.current = ws;
       ws.onopen = () => {
@@ -225,6 +227,16 @@ export default function App() {
                 autoCapitalize="none"
                 keyboardType="url"
                 placeholder="wss://your-server/ws"
+                placeholderTextColor="#777"
+                style={styles.input}
+              />
+              <Text style={styles.label}>Viewer access token</Text>
+              <TextInput
+                value={viewerToken}
+                onChangeText={setViewerToken}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="Paste viewer token"
                 placeholderTextColor="#777"
                 style={styles.input}
               />
