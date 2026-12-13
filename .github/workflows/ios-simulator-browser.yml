@@ -37,7 +37,11 @@ jobs:
           echo "::add-mask::$VNC_PASSWORD"
           echo "VNC_PASSWORD=$VNC_PASSWORD" >> "$GITHUB_ENV"
           KICKSTART="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
-          sudo "$KICKSTART" -activate -configure -access -on -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PASSWORD" -restart -agent
+          sudo "$KICKSTART" -activate
+          sudo "$KICKSTART" -configure -allowAccessFor -allUsers -privs -all
+          sudo "$KICKSTART" -configure -clientopts -setvnclegacy -vnclegacy yes
+          sudo "$KICKSTART" -configure -clientopts -setvncpw -vncpw "$VNC_PASSWORD"
+          sudo "$KICKSTART" -restart -agent -console
           for i in $(seq 1 30); do
             if nc -z 127.0.0.1 5900; then
               echo "VNC is listening."
