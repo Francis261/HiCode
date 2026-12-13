@@ -38,7 +38,10 @@ jobs:
           echo "VNC_PASSWORD=$VNC_PASSWORD" >> "$GITHUB_ENV"
           KICKSTART="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
           sudo "$KICKSTART" -activate
-          sudo "$KICKSTART" -configure -allowAccessFor -allUsers -privs -all
+          RUNNER_USER="$(whoami)"
+          echo "Configuring VNC access for runner account: $RUNNER_USER"
+          sudo "$KICKSTART" -configure -allowAccessFor -specifiedUsers
+          sudo "$KICKSTART" -configure -access -on -users "$RUNNER_USER" -privs -all
           sudo "$KICKSTART" -configure -clientopts -setvnclegacy -vnclegacy yes
           sudo "$KICKSTART" -configure -clientopts -setvncpw -vncpw "$VNC_PASSWORD"
           sudo "$KICKSTART" -restart -agent -console
