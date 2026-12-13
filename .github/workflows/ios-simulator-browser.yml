@@ -33,7 +33,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VNC_PASSWORD="$(openssl rand -hex 4)"
+          VNC_PASSWORD="admin123"
           echo "::add-mask::$VNC_PASSWORD"
           echo "VNC_PASSWORD=$VNC_PASSWORD" >> "$GITHUB_ENV"
           KICKSTART="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
@@ -52,13 +52,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          brew install cloudflared
+          brew install cloudflared caddy
           python3 -m venv /tmp/novnc-venv
           /tmp/novnc-venv/bin/pip install --upgrade pip websockify
           git clone --depth 1 https://github.com/novnc/noVNC.git /tmp/noVNC
           /tmp/novnc-venv/bin/websockify --web=/tmp/noVNC 6080 127.0.0.1:5900 > /tmp/websockify.log 2>&1 &
           echo $! > /tmp/websockify.pid
-          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 > /tmp/cloudflared.log 2>&1 &
+          CADDY_HASH="$(caddy hash-password --plaintext 'admin123')"
+          cat > /tmp/Caddyfile <<EOF
+          :6081 {
+            basic_auth {
+              admin123 ${CADDY_HASH}
+            }
+            reverse_proxy 127.0.0.1:6080
+          }
+          EOF
+          caddy run --config /tmp/Caddyfile > /tmp/caddy.log 2>&1 &
+          echo $! > /tmp/caddy.pid
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6081 > /tmp/cloudflared.log 2>&1 &
           echo $! > /tmp/cloudflared.pid
           TUNNEL_URL=""
           for i in $(seq 1 90); do
@@ -80,13 +91,17 @@ jobs:
             echo ""
             echo "**Open:** $VIEW_URL"
             echo ""
+            echo "**Browser username:** admin123"
+            echo ""
+            echo "**Browser password:** admin123"
+            echo ""
             echo "**VNC password:** $VNC_PASSWORD"
             echo ""
-            echo "The session ends when this workflow job ends (maximum 35 minutes). Do not share this URL or password."
+            echo "The session ends when this workflow job ends (maximum 35 minutes). Do not share this URL or credentials."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "SIMULATOR_VIEW_URL=$VIEW_URL" >> "$GITHUB_ENV"
           echo "Simulator view URL: $VIEW_URL"
-          echo "VNC password is masked in logs; retrieve it from the workflow summary."
+          echo "Browser and VNC credentials are available in the workflow summary."
 
       - name: Keep simulator available
         shell: bash
