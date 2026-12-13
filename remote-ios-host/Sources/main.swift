@@ -212,7 +212,8 @@ final class SimulatorHost: NSObject, SCStreamOutput, RTCPeerConnectionDelegate, 
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) { print("ICE: \(newState.rawValue)") }
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceGatheringState) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
-        send(["type":"ice", "candidate":["candidate":candidate.sdp, "sdpMid":candidate.sdpMid ?? NSNull(), "sdpMLineIndex":candidate.sdpMLineIndex]])
+        let mid: Any = candidate.sdpMid as Any? ?? NSNull()
+        send(["type":"ice", "candidate":["candidate":candidate.sdp, "sdpMid":mid, "sdpMLineIndex":candidate.sdpMLineIndex]])
     }
     func peerConnection(_ peerConnection: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {
