@@ -1,0 +1,6 @@
+platform :osx, '13.0'
+use_frameworks!
+
+target 'RemoteIOSHost' do
+  pod 'GoogleWebRTC'
+end
