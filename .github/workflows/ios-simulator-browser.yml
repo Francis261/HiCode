@@ -29,23 +29,45 @@ jobs:
           open -a Simulator --args -CurrentDeviceUDID "$UDID"
           xcrun simctl bootstatus "$UDID" -b
 
-      - name: Start unauthenticated macOS VNC server
+      - name: Build and start native macOS VNC server
         shell: bash
         run: |
           set -euo pipefail
-          brew install x11vnc
-          x11vnc -macnorawfb -nopw -forever -shared -rfbport 5900 -noxdamage -o /tmp/x11vnc.log > /tmp/x11vnc.stdout.log 2>&1 &
-          echo $! > /tmp/x11vnc.pid
-          for i in $(seq 1 30); do
+
+          # x11vnc from Homebrew is raw-framebuffer-only on this runner.
+          # Build LibVNC's native macOS ScreenCaptureKit server instead.
+          brew install cmake libvncserver
+          git clone --depth 1 https://github.com/LibVNC/macVNC.git /tmp/macVNC
+          cmake -S /tmp/macVNC -B /tmp/macVNC/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/macVNC/build --config Release --parallel 2
+
+          APP="/tmp/macVNC/build/macVNC.app"
+          BIN="$APP/Contents/MacOS/macVNC"
+          if [[ ! -x "$BIN" ]]; then
+            echo "macVNC executable was not produced."
+            find /tmp/macVNC/build -maxdepth 5 -type f -name macVNC -print || true
+            exit 1
+          fi
+
+          # macVNC defaults to no VNC password unless -passwd is supplied.
+          "$BIN" -rfbport 5900 > /tmp/macvnc.log 2>&1 &
+          echo $! > /tmp/macvnc.pid
+
+          for i in $(seq 1 45); do
             if nc -z 127.0.0.1 5900; then
-              echo "Unauthenticated VNC is listening on port 5900."
+              echo "Native macOS VNC is listening on port 5900."
               exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/macvnc.pid)" 2>/dev/null; then
+              echo "macVNC exited before opening port 5900."
+              cat /tmp/macvnc.log || true
+              exit 1
             fi
             sleep 2
           done
-          echo "VNC did not start on port 5900."
-          cat /tmp/x11vnc.stdout.log || true
-          cat /tmp/x11vnc.log || true
+
+          echo "macVNC did not start on port 5900."
+          cat /tmp/macvnc.log || true
           xcrun simctl list devices booted || true
           system_profiler SPDisplaysDataType || true
           exit 1
