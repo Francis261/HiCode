@@ -6,7 +6,7 @@ A full-screen Android client for remotely viewing and interacting with an iOS Si
 
 - React Native Android client scaffold.
 - WebRTC remote video rendering via `react-native-webrtc`.
-- WebSocket signaling client (offer, answer, ICE).
+- WebSocket signaling client (offer, answer, ICE) with a required session-scoped viewer token.
 - WebRTC DataChannel receiver for touch events.
 - Normalized touch coordinates (0..1) sent to the host.
 - Full-screen viewer UI without desktop/VNC chrome.
@@ -20,7 +20,7 @@ The client expects a companion macOS host agent and a signaling service. Neither
 4. Receive JSON touch messages and translate them into simulator input.
 5. Register with the signaling server using the same session code.
 
-The signaling WebSocket protocol expected by this client is:
+Enter the signaling service WebSocket URL, session ID and the session's `viewer_token` in the Android connection screen. The client appends `session`, `role=viewer` and `token` query parameters. The signaling WebSocket protocol expected by this client is:
 - Connect: `/ws?session=<code>&role=viewer`
 - Host -> viewer: `{"type":"offer","sdp":"..."}`
 - Viewer -> host: `{"type":"answer","sdp":"..."}`
