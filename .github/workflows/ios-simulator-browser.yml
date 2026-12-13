@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           brew install x11vnc
-          x11vnc -macnoopengl -nopw -forever -shared -rfbport 5900 -noxdamage -o /tmp/x11vnc.log > /tmp/x11vnc.stdout.log 2>&1 &
+          x11vnc -macnorawfb -nopw -forever -shared -rfbport 5900 -noxdamage -o /tmp/x11vnc.log > /tmp/x11vnc.stdout.log 2>&1 &
           echo $! > /tmp/x11vnc.pid
           for i in $(seq 1 30); do
             if nc -z 127.0.0.1 5900; then
@@ -44,7 +44,10 @@ jobs:
             sleep 2
           done
           echo "VNC did not start on port 5900."
-          cat /tmp/x11vnc.log
+          cat /tmp/x11vnc.stdout.log || true
+          cat /tmp/x11vnc.log || true
+          xcrun simctl list devices booted || true
+          system_profiler SPDisplaysDataType || true
           exit 1
 
       - name: Start noVNC and Cloudflare Quick Tunnel
